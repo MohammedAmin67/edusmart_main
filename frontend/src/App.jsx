@@ -66,6 +66,8 @@ function DashboardLayout({
   setSidebarOpen,
   selectedCourseId,
   setSelectedCourseId,
+  currentLessonIndex,
+  setCurrentLessonIndex,
 }) {
   const navigate = useNavigate();
 
@@ -122,10 +124,15 @@ function DashboardLayout({
                 element={
                   selectedCourseId ? (
                     <div className="w-full max-w-7xl mx-auto animate-fadeInUp">
-                      <LessonPlayer selectedCourseId={selectedCourseId} />
+                      <LessonPlayer
+                        selectedCourseId={selectedCourseId}
+                        currentLessonIndex={currentLessonIndex}
+                        setCurrentLessonIndex={setCurrentLessonIndex}
+                      />
                       <div className="mt-4">
                         <QuizSystem
                           selectedCourseId={selectedCourseId}
+                          lessonIndex={currentLessonIndex}
                           setActiveTab={setActiveTab}
                           onContinue={() => {
                             setActiveTab("courses");
@@ -192,6 +199,7 @@ function DashboardLayout({
                       }}
                       onSelectCourse={(id) => {
                         setSelectedCourseId(id);
+                        setCurrentLessonIndex(0); // reset to lesson 1 when selecting a new course
                         setActiveTab("learning");
                         navigate("/dashboard/learning");
                       }}
@@ -296,12 +304,13 @@ function AppRoutes({
   setSidebarOpen,
   selectedCourseId,
   setSelectedCourseId,
+  currentLessonIndex,
+  setCurrentLessonIndex,
 }) {
   const navigate = useNavigate();
   const { user, setUser, loading } = useUser();
   const location = useLocation();
 
-  // Sync activeTab with current route
   useEffect(() => {
     const path = location.pathname;
     if (path === "/dashboard" || path === "/dashboard/") {
@@ -325,21 +334,14 @@ function AppRoutes({
     }
   }, [location.pathname, setActiveTab]);
 
-  // Auth Handlers
-  const handleLogin = (userObj) => {
-    setUser(userObj);
-  };
+  const handleLogin = (userObj) => setUser(userObj);
+  const handleSignUp = (userObj) => setUser(userObj);
 
-  const handleSignUp = (userObj) => {
-    setUser(userObj);
-  };
-
-  // Show loading spinner while checking auth state
   if (loading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center">
-          <div className="w-16 h-16 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+          <div className="w-16 h-16 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
           <p className="text-muted-foreground">Loading...</p>
         </div>
       </div>
@@ -348,7 +350,19 @@ function AppRoutes({
 
   return (
     <Routes>
-      <Route path="/" element={<HomePage />} />
+      <Route
+        path="/"
+        element={
+          user ? (
+            <Navigate
+              to={user.role === "faculty" ? "/faculty/dashboard" : "/dashboard"}
+              replace
+            />
+          ) : (
+            <HomePage />
+          )
+        }
+      />
       <Route
         path="/signup"
         element={
@@ -358,7 +372,10 @@ function AppRoutes({
               replace
             />
           ) : (
-            <SignUpPage onBack={() => navigate(-1)} onSignUp={handleSignUp} />
+            <SignUpPage
+              onBack={() => navigate("/", { replace: true })}
+              onSignUp={handleSignUp}
+            />
           )
         }
       />
@@ -372,7 +389,7 @@ function AppRoutes({
             />
           ) : (
             <LoginPage
-              onBack={() => navigate(-1)}
+              onBack={() => navigate("/", { replace: true })}
               onLogin={handleLogin}
               onGoToSignUp={() => navigate("/signup")}
             />
@@ -391,6 +408,8 @@ function AppRoutes({
                 setSidebarOpen={setSidebarOpen}
                 selectedCourseId={selectedCourseId}
                 setSelectedCourseId={setSelectedCourseId}
+                currentLessonIndex={currentLessonIndex}
+                setCurrentLessonIndex={setCurrentLessonIndex}
               />
             ) : (
               <Navigate to="/faculty/dashboard" replace />
@@ -427,7 +446,7 @@ function AppRoutes({
 function SynapseGate() {
   const { user, loading } = useUser();
   if (loading) return null;
-  if (!user) return null; // only show when logged in
+  if (!user) return null;
   return <SynapseWidget />;
 }
 
@@ -435,8 +454,10 @@ function App() {
   const [activeTab, setActiveTab] = useState("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedCourseId, setSelectedCourseId] = useState(null);
+  const [currentLessonIndex, setCurrentLessonIndex] = useState(0);
 
-  // Central dark mode state
+  // LessonPlayer + QuizSystem stays in sync
+
   const [darkMode, setDarkMode] = useState(() => {
     const saved = localStorage.getItem("theme");
     if (saved) return saved === "dark";
@@ -524,7 +545,12 @@ function App() {
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
           selectedCourseId={selectedCourseId}
-          setSelectedCourseId={setSelectedCourseId}
+          setSelectedCourseId={(id) => {
+            setSelectedCourseId(id);
+            setCurrentLessonIndex(0); // reset whenever course changes
+          }}
+          currentLessonIndex={currentLessonIndex}
+          setCurrentLessonIndex={setCurrentLessonIndex}
         />
         <SynapseGate />
       </UserProvider>

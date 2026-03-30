@@ -10,7 +10,6 @@ import {
   Sun,
   Moon,
   ChevronDown,
-  Upload,
   Camera,
 } from "lucide-react";
 import { DarkModeContext } from "../../App";
@@ -20,14 +19,13 @@ import { toast } from "react-hot-toast";
 
 const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
   const { darkMode, toggleDarkMode } = useContext(DarkModeContext);
-  const { user, setUser } = useUser();
+  const { user, setUser, logout } = useUser();
   const navigate = useNavigate();
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const fileInputRef = useRef(null);
 
-  // Mock notifications
   const notifications = [
     {
       id: 1,
@@ -57,41 +55,32 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
   const handleSearch = (e) => {
     e.preventDefault();
     if (searchQuery.trim()) {
-      // Mock search - in production, this would search through courses
       toast.success(`Searching for: ${searchQuery}`);
       setActiveTab("courses");
       navigate("/dashboard/courses");
     }
   };
 
-  const handleLogout = () => {
-    // Mark as explicitly logged out
-    sessionStorage.setItem("loggedOut", "true");
-
-    // Clear user from context and localStorage
-    setUser(null);
-    localStorage.removeItem("user");
-
-    // Clear remember me if it exists
-    const rememberedUser = localStorage.getItem("rememberedUser");
-    if (!rememberedUser) {
-      localStorage.removeItem(`lastLogin_${user?.email}`);
+  const handleLogout = async () => {
+    try {
+      await logout(); // handles backend + cross-tab flags + clearing storage
+      toast.success("Logged out successfully!");
+      navigate("/", { replace: true });
+    } finally {
+      setShowProfileMenu(false);
+      setShowNotifications(false);
+      setSelectedCourseId?.(null);
     }
-
-    toast.success("Logged out successfully!");
-    navigate("/");
   };
 
   const handleAvatarUpload = (e) => {
     const file = e.target.files[0];
     if (file) {
-      // Validate file type
       if (!file.type.startsWith("image/")) {
         toast.error("Please upload an image file");
         return;
       }
 
-      // Validate file size (max 5MB)
       if (file.size > 5 * 1024 * 1024) {
         toast.error("Image size must be less than 5MB");
         return;
@@ -101,18 +90,13 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
       reader.onloadend = () => {
         const base64String = reader.result;
 
-        // Update user context
         const updatedUser = {
           ...user,
           avatar: base64String,
         };
 
         setUser(updatedUser);
-
-        // Persist to localStorage
-        localStorage.setItem("user", JSON.stringify(updatedUser));
-
-        toast.success("Profile picture updated! 🎉");
+        toast.success("Profile picture updated!");
         setShowProfileMenu(false);
       };
       reader.readAsDataURL(file);
@@ -126,7 +110,6 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
   return (
     <header className="sticky top-0 z-30 bg-card border-b border-border backdrop-blur-sm bg-card/95">
       <div className="flex items-center justify-between h-16 py-10 px-4 sm:px-6">
-        {/* Left Section */}
         <div className="flex items-center gap-4">
           <button
             onClick={onMenuToggle}
@@ -136,7 +119,6 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
             <Menu className="w-5 h-5 text-foreground" />
           </button>
 
-          {/* Search Bar */}
           <form onSubmit={handleSearch} className="hidden sm:block">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
@@ -151,9 +133,7 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
           </form>
         </div>
 
-        {/* Right Section */}
         <div className="flex items-center gap-3">
-          {/* Mobile Search */}
           <button
             onClick={() => setSearchQuery("")}
             className="sm:hidden w-10 h-10 rounded-xl bg-muted hover:bg-muted/80 flex items-center justify-center transition-colors"
@@ -162,7 +142,6 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
             <Search className="w-5 h-5 text-foreground" />
           </button>
 
-          {/* Dark Mode Toggle */}
           <button
             onClick={toggleDarkMode}
             className="w-10 h-10 rounded-xl bg-muted hover:bg-muted/80 flex items-center justify-center transition-colors"
@@ -175,7 +154,6 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
             )}
           </button>
 
-          {/* Notifications */}
           <div className="relative">
             <button
               onClick={() => setShowNotifications(!showNotifications)}
@@ -190,7 +168,6 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
               )}
             </button>
 
-            {/* Notifications Dropdown */}
             <AnimatePresence>
               {showNotifications && (
                 <>
@@ -252,7 +229,6 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
             </AnimatePresence>
           </div>
 
-          {/* Profile Dropdown */}
           <div className="relative">
             <button
               onClick={() => setShowProfileMenu(!showProfileMenu)}
@@ -282,7 +258,6 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
               <ChevronDown className="w-4 h-4 text-muted-foreground" />
             </button>
 
-            {/* Profile Menu Dropdown */}
             <AnimatePresence>
               {showProfileMenu && (
                 <>
@@ -309,7 +284,6 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
                     </div>
 
                     <div className="py-2">
-                      {/* Upload Avatar */}
                       <button
                         onClick={triggerFileUpload}
                         className="w-full flex items-center gap-3 px-4 py-2 hover:bg-muted transition-colors text-left"
@@ -338,6 +312,7 @@ const Header = ({ onMenuToggle, setActiveTab, setSelectedCourseId }) => {
                         <User className="w-4 h-4 text-muted-foreground" />
                         <span className="text-sm text-foreground">Profile</span>
                       </button>
+
                       <button
                         onClick={() => {
                           setShowProfileMenu(false);

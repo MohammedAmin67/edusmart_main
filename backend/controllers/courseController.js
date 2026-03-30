@@ -2,19 +2,69 @@ import Course from "../models/Course.js";
 import User from "../models/User.js";
 import cloudinary from "../config/cloudinary.js";
 
-// Get all courses
+// Helpers
+function assertFaculty(req, res) {
+  if (!req.user?.id) {
+    res.status(401).json({ msg: "Unauthorized" });
+    return false;
+  }
+  if (req.user.role !== "faculty") {
+    res.status(403).json({ msg: "Only faculty can perform this action" });
+    return false;
+  }
+  return true;
+}
+
+async function assertOwnCourse(req, res, courseId) {
+  const course = await Course.findById(courseId);
+  if (!course) {
+    res.status(404).json({ msg: "Course not found" });
+    return null;
+  }
+  if (course.instructor.toString() !== req.user.id) {
+    res.status(403).json({ msg: "You can only modify your own courses" });
+    return null;
+  }
+  return course;
+}
+
+// Get all published courses (student view)
 export const getAllCourses = async (req, res) => {
   try {
     const courses = await Course.find({ isPublished: true })
       .populate("instructor", "name email")
       .sort({ createdAt: -1 });
+
     res.json(courses);
   } catch (error) {
     res.status(500).json({ msg: "Server error", error: error.message });
   }
 };
 
-// Get courses by instructor
+// Get single course by id (student view)
+export const getCourseById = async (req, res) => {
+  try {
+    const course = await Course.findById(req.params.id).populate(
+      "instructor",
+      "name email",
+    );
+
+    if (!course) return res.status(404).json({ msg: "Course not found" });
+
+    // If draft, hide from students; allow instructor to see drafts
+    if (!course.isPublished) {
+      if (!req.user || course.instructor.toString() !== req.user.id) {
+        return res.status(404).json({ msg: "Course not found" });
+      }
+    }
+
+    return res.json(course);
+  } catch (error) {
+    return res.status(500).json({ msg: "Server error", error: error.message });
+  }
+};
+
+// Get courses by instructor (faculty)
 export const getCoursesByInstructor = async (req, res) => {
   try {
     const courses = await Course.find({ instructor: req.user.id }).sort({
@@ -26,35 +76,33 @@ export const getCoursesByInstructor = async (req, res) => {
   }
 };
 
-// Create new course
+// Create new course (faculty)
 export const createCourse = async (req, res) => {
   try {
-    const {
-      title,
-      description,
-      category,
-      difficulty,
-      duration,
-      thumbnail,
-      lessons,
-    } = req.body;
+    if (!assertFaculty(req, res)) return;
 
-    // Get instructor details
+    const { title, description, category, difficulty, duration, lessons } =
+      req.body;
+
+    if (!title || !description || !category) {
+      return res.status(400).json({ msg: "Missing required fields" });
+    }
+
     const instructor = await User.findById(req.user.id);
-    if (!instructor || instructor.role !== "faculty") {
-      return res.status(403).json({ msg: "Only faculty can create courses" });
+    if (!instructor) {
+      return res.status(401).json({ msg: "User not found" });
     }
 
     const course = new Course({
       title,
       description,
       category,
-      difficulty,
-      duration,
-      thumbnail,
+      difficulty: difficulty || "Beginner",
+      duration: duration || "Self-paced",
       instructor: req.user.id,
       instructorName: instructor.name,
-      lessons: lessons || [],
+      lessons: Array.isArray(lessons) ? lessons : [],
+      isPublished: true,
     });
 
     await course.save();
@@ -68,22 +116,28 @@ export const createCourse = async (req, res) => {
   }
 };
 
-// Update course
+// Update course (faculty owner)
 export const updateCourse = async (req, res) => {
   try {
+    if (!assertFaculty(req, res)) return;
+
     const { id } = req.params;
-    const updates = req.body;
+    const course = await assertOwnCourse(req, res, id);
+    if (!course) return;
 
-    const course = await Course.findById(id);
-    if (!course) {
-      return res.status(404).json({ msg: "Course not found" });
-    }
+    const allowed = [
+      "title",
+      "description",
+      "category",
+      "difficulty",
+      "duration",
+      "lessons",
+      "isPublished",
+    ];
 
-    // Check if user is the instructor
-    if (course.instructor.toString() !== req.user.id) {
-      return res
-        .status(403)
-        .json({ msg: "You can only update your own courses" });
+    const updates = {};
+    for (const key of allowed) {
+      if (req.body[key] !== undefined) updates[key] = req.body[key];
     }
 
     const updatedCourse = await Course.findByIdAndUpdate(id, updates, {
@@ -100,25 +154,34 @@ export const updateCourse = async (req, res) => {
   }
 };
 
-// Delete course
+// Delete course (faculty owner)
 export const deleteCourse = async (req, res) => {
   try {
+    if (!assertFaculty(req, res)) return;
+
     const { id } = req.params;
+    const course = await assertOwnCourse(req, res, id);
+    if (!course) return;
 
-    const course = await Course.findById(id);
-    if (!course) {
-      return res.status(404).json({ msg: "Course not found" });
-    }
-
-    // Check if user is the instructor
-    if (course.instructor.toString() !== req.user.id) {
-      return res
-        .status(403)
-        .json({ msg: "You can only delete your own courses" });
+    // Cleanup cloudinary resources if present
+    try {
+      if (course.thumbnailPublicId) {
+        await cloudinary.uploader.destroy(course.thumbnailPublicId);
+      }
+      if (Array.isArray(course.lessons)) {
+        for (const lesson of course.lessons) {
+          if (lesson.videoPublicId) {
+            await cloudinary.uploader.destroy(lesson.videoPublicId, {
+              resource_type: "video",
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore cleanup errors
     }
 
     await Course.findByIdAndDelete(id);
-
     res.json({ msg: "Course deleted successfully" });
   } catch (error) {
     res.status(500).json({ msg: "Server error", error: error.message });
@@ -129,13 +192,9 @@ export const deleteCourse = async (req, res) => {
 export const enrollInCourse = async (req, res) => {
   try {
     const { id } = req.params;
-
     const course = await Course.findById(id);
-    if (!course) {
-      return res.status(404).json({ msg: "Course not found" });
-    }
+    if (!course) return res.status(404).json({ msg: "Course not found" });
 
-    // Check if already enrolled
     if (course.enrolledStudents.includes(req.user.id)) {
       return res.status(400).json({ msg: "Already enrolled in this course" });
     }
@@ -146,5 +205,88 @@ export const enrollInCourse = async (req, res) => {
     res.json({ msg: "Enrolled successfully", course });
   } catch (error) {
     res.status(500).json({ msg: "Server error", error: error.message });
+  }
+};
+
+// Upload course thumbnail (image)
+export const uploadCourseThumbnail = async (req, res) => {
+  try {
+    if (!assertFaculty(req, res)) return;
+
+    const { id } = req.params;
+    const course = await assertOwnCourse(req, res, id);
+    if (!course) return;
+
+    const file = req.file;
+    if (!file) return res.status(400).json({ msg: "No thumbnail provided" });
+
+    // delete old thumbnail if exists
+    try {
+      if (course.thumbnailPublicId) {
+        await cloudinary.uploader.destroy(course.thumbnailPublicId);
+      }
+    } catch {}
+
+    const uploadRes = await cloudinary.uploader.upload(file.path, {
+      folder: "edusmart/thumbnails",
+      resource_type: "image",
+    });
+
+    course.thumbnail = uploadRes.secure_url;
+    course.thumbnailPublicId = uploadRes.public_id;
+    await course.save();
+
+    return res.json({
+      msg: "Thumbnail uploaded",
+      thumbnail: course.thumbnail,
+      course,
+    });
+  } catch (error) {
+    return res.status(500).json({ msg: "Server error", error: error.message });
+  }
+};
+
+// Upload lesson video (mp4)
+export const uploadLessonVideo = async (req, res) => {
+  try {
+    if (!assertFaculty(req, res)) return;
+
+    const { id, lessonId } = req.params;
+    const course = await assertOwnCourse(req, res, id);
+    if (!course) return;
+
+    const lesson = course.lessons.id(lessonId);
+    if (!lesson) return res.status(404).json({ msg: "Lesson not found" });
+
+    const file = req.file;
+    if (!file) return res.status(400).json({ msg: "No video provided" });
+
+    // delete old video if exists
+    try {
+      if (lesson.videoPublicId) {
+        await cloudinary.uploader.destroy(lesson.videoPublicId, {
+          resource_type: "video",
+        });
+      }
+    } catch {}
+
+    const uploadRes = await cloudinary.uploader.upload(file.path, {
+      folder: "edusmart/lesson-videos",
+      resource_type: "video",
+    });
+
+    lesson.videoUrl = uploadRes.secure_url;
+    lesson.videoPublicId = uploadRes.public_id;
+
+    await course.save();
+
+    return res.json({
+      msg: "Lesson video uploaded",
+      lessonId,
+      videoUrl: lesson.videoUrl,
+      course,
+    });
+  } catch (error) {
+    return res.status(500).json({ msg: "Server error", error: error.message });
   }
 };

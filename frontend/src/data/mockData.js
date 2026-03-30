@@ -22,11 +22,11 @@ export const userData = {
       "magic_staff",
     ],
     unlocked: ["basic_outfit", "smart_glasses", "trophy", "gold_medal"],
-    url: null, // Can be set to user's avatar URL
+    url: null,
   },
   stats: {
     totalLessonsCompleted: 45,
-    totalTimeSpent: 1250, // in minutes
+    totalTimeSpent: 1250,
     averageAccuracy: 87,
     coursesCompleted: 3,
     perfectScores: 8,
@@ -42,7 +42,7 @@ export const userData = {
 };
 
 // =====================================================
-// COURSES DATA - UPDATED FOR COURSEGRID
+// COURSES DATA
 // =====================================================
 export const courses = [
   {
@@ -53,7 +53,7 @@ export const courses = [
     progress: 75,
     totalLessons: 20,
     completedLessons: 15,
-    estimatedTime: 40, // hours
+    estimatedTime: 40,
     duration: "40 hours",
     difficulty: "Beginner",
     category: "Programming",
@@ -222,10 +222,9 @@ export const courses = [
 ];
 
 // =====================================================
-// ANALYTICS DATA - UPDATED WITH PROPER CALCULATIONS
+// ANALYTICS DATA
 // =====================================================
 export const analyticsData = {
-  // Weekly data (last 7 days)
   week: {
     labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
     xpData: [120, 180, 150, 220, 190, 280, 160],
@@ -233,31 +232,29 @@ export const analyticsData = {
     timeData: [45, 68, 52, 85, 71, 120, 60], // minutes
     accuracyData: [85, 88, 82, 90, 87, 92, 85],
     totalXP: 1300,
-    totalTime: 501, // minutes (8.35 hours)
+    totalTime: 501, // minutes
     totalLessons: 35,
     avgAccuracy: 87,
     bestDay: "Saturday",
     bestXP: 280,
-    improvement: 15, // percentage
+    improvement: 15,
   },
 
-  // Monthly data (last 4 weeks) - FIXED CALCULATIONS
   month: {
     labels: ["Week 1", "Week 2", "Week 3", "Week 4"],
     xpData: [850, 920, 1050, 980],
     lessonsData: [18, 22, 25, 21],
     timeData: [320, 385, 425, 380], // minutes
     accuracyData: [84, 86, 89, 85],
-    totalXP: 3800, // Sum of xpData
-    totalTime: 1510, // Sum of timeData (25.17 hours)
-    totalLessons: 86, // Sum of lessonsData
-    avgAccuracy: 86, // Average of accuracyData
+    totalXP: 3800,
+    totalTime: 1510, // minutes
+    totalLessons: 86,
+    avgAccuracy: 86,
     bestDay: "Week 3",
     bestXP: 1050,
     improvement: 22,
   },
 
-  // Yearly data (last 12 months) - FIXED CALCULATIONS
   year: {
     labels: [
       "Jan",
@@ -281,16 +278,15 @@ export const analyticsData = {
       980, 1120, 1240, 1350, 1480, 1600, 1720, 1850, 1950, 1880, 1780, 1920,
     ], // minutes
     accuracyData: [82, 84, 85, 87, 88, 89, 90, 91, 92, 90, 88, 89],
-    totalXP: 52700, // Sum of xpData
-    totalTime: 17870, // Sum of timeData (297.83 hours)
-    totalLessons: 1203, // Sum of lessonsData
-    avgAccuracy: 88, // Average of accuracyData
+    totalXP: 52700,
+    totalTime: 17870, // minutes
+    totalLessons: 1203,
+    avgAccuracy: 88,
     bestDay: "September",
     bestXP: 5400,
     improvement: 38,
   },
 
-  // Course-specific performance
   coursePerformance: [
     {
       name: "JavaScript",
@@ -322,7 +318,6 @@ export const analyticsData = {
     },
   ],
 
-  // Skills radar data
   skillsData: [
     { subject: "Frontend", value: 85, fullMark: 100 },
     { subject: "Backend", value: 70, fullMark: 100 },

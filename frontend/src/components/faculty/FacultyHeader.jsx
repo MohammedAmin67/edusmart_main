@@ -10,7 +10,6 @@ import {
   Moon,
   ChevronDown,
   Camera,
-  X,
 } from "lucide-react";
 import { DarkModeContext } from "../../App";
 import { useUser } from "../context/UserContext";
@@ -20,23 +19,22 @@ import notificationService from "../../services/notificationService";
 
 const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
   const { darkMode, toggleDarkMode } = useContext(DarkModeContext);
-  const { user, setUser } = useUser();
+  const { user, setUser, logout } = useUser();
   const navigate = useNavigate();
+
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const fileInputRef = useRef(null);
 
-  // ✅ Real notifications from backend
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
 
-  // Fetch notifications on mount and every 30 seconds
   useEffect(() => {
     if (user?.role === "faculty") {
       fetchNotifications();
-      const interval = setInterval(fetchNotifications, 30000); // Poll every 30s
+      const interval = setInterval(fetchNotifications, 30000);
       return () => clearInterval(interval);
     }
   }, [user]);
@@ -49,7 +47,6 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
       setUnreadCount(data.unreadCount || 0);
     } catch (error) {
       console.error("Failed to fetch notifications:", error);
-      // Don't show error toast to avoid annoying users
     } finally {
       setLoading(false);
     }
@@ -57,13 +54,11 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
 
   const handleNotificationClick = async (notification) => {
     try {
-      // Mark as read
       if (!notification.read) {
         await notificationService.markAsRead(notification._id);
-        await fetchNotifications(); // Refresh
+        await fetchNotifications();
       }
 
-      // Navigate based on type
       setShowNotifications(false);
       switch (notification.type) {
         case "doubt":
@@ -115,55 +110,47 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
 
   const handleSearch = (e) => {
     e.preventDefault();
-    if (searchQuery.trim()) {
-      toast.success(`Searching for: ${searchQuery}`);
-      setActiveTab("students");
-      navigate("/faculty/students");
-    }
+    if (!searchQuery.trim()) return;
+    toast.success(`Searching for: ${searchQuery}`);
+    setActiveTab("students");
+    navigate("/faculty/students");
   };
 
-  const handleLogout = () => {
-    sessionStorage.setItem("loggedOut", "true");
-    setUser(null);
-    localStorage.removeItem("user");
+  const handleLogout = async () => {
+    await logout();
     toast.success("Logged out successfully!");
     navigate("/");
   };
 
   const handleAvatarUpload = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      if (!file.type.startsWith("image/")) {
-        toast.error("Please upload an image file");
-        return;
-      }
+    const file = e.target.files?.[0];
+    if (!file) return;
 
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error("Image size must be less than 5MB");
-        return;
-      }
-
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const base64String = reader.result;
-        const updatedUser = { ...user, avatar: base64String };
-        setUser(updatedUser);
-        localStorage.setItem("user", JSON.stringify(updatedUser));
-        toast.success("Profile picture updated! 🎉");
-        setShowProfileMenu(false);
-      };
-      reader.readAsDataURL(file);
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please upload an image file");
+      return;
     }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Image size must be less than 5MB");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const base64String = reader.result;
+      const updatedUser = { ...user, avatar: base64String };
+      setUser(updatedUser);
+      toast.success("Profile picture updated!");
+      setShowProfileMenu(false);
+    };
+    reader.readAsDataURL(file);
   };
 
-  const triggerFileUpload = () => {
-    fileInputRef.current?.click();
-  };
+  const triggerFileUpload = () => fileInputRef.current?.click();
 
   return (
     <header className="sticky top-0 z-30 bg-card border-b border-border backdrop-blur-sm bg-card/95">
       <div className="flex items-center justify-between h-16 px-4 sm:px-6">
-        {/* Left Section */}
         <div className="flex items-center gap-4">
           <button
             onClick={onMenuToggle}
@@ -173,7 +160,6 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
             <Menu className="w-5 h-5 text-foreground" />
           </button>
 
-          {/* Search Bar */}
           <form onSubmit={handleSearch} className="hidden sm:block">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
@@ -188,18 +174,7 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
           </form>
         </div>
 
-        {/* Right Section */}
         <div className="flex items-center gap-3">
-          {/* Mobile Search */}
-          <button
-            onClick={() => setSearchQuery("")}
-            className="sm:hidden w-10 h-10 rounded-xl bg-muted hover:bg-muted/80 flex items-center justify-center transition-colors"
-            aria-label="Search"
-          >
-            <Search className="w-5 h-5 text-foreground" />
-          </button>
-
-          {/* Dark Mode Toggle */}
           <button
             onClick={toggleDarkMode}
             className="w-10 h-10 rounded-xl bg-muted hover:bg-muted/80 flex items-center justify-center transition-colors"
@@ -227,7 +202,6 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
               )}
             </button>
 
-            {/* Notifications Dropdown */}
             <AnimatePresence>
               {showNotifications && (
                 <>
@@ -268,7 +242,7 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
                     <div className="max-h-96 overflow-y-auto">
                       {loading ? (
                         <div className="p-8 text-center">
-                          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
+                          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-2" />
                           <p className="text-sm text-muted-foreground">
                             Loading...
                           </p>
@@ -290,7 +264,6 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
                             }`}
                           >
                             <div className="flex items-start gap-3">
-                              {/* Student Avatar */}
                               {notif.userId?.avatar ? (
                                 <img
                                   src={notif.userId.avatar}
@@ -305,7 +278,6 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
                                 </div>
                               )}
 
-                              {/* Notification Content */}
                               <div className="flex-1 min-w-0">
                                 <p className="text-sm text-foreground font-medium leading-tight mb-1">
                                   {notif.message}
@@ -315,7 +287,6 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
                                 </p>
                               </div>
 
-                              {/* Unread Indicator */}
                               {!notif.read && (
                                 <div className="w-2 h-2 rounded-full bg-primary flex-shrink-0 mt-2" />
                               )}
@@ -324,28 +295,13 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
                         ))
                       )}
                     </div>
-
-                    {notifications.length > 0 && (
-                      <div className="p-3 border-t border-border">
-                        <button
-                          onClick={() => {
-                            setShowNotifications(false);
-                            setActiveTab?.("notifications");
-                            navigate("/faculty/notifications");
-                          }}
-                          className="text-xs text-primary font-bold hover:underline w-full text-center"
-                        >
-                          View All Activity
-                        </button>
-                      </div>
-                    )}
                   </motion.div>
                 </>
               )}
             </AnimatePresence>
           </div>
 
-          {/* Profile Dropdown */}
+          {/* Profile */}
           <div className="relative">
             <button
               onClick={() => setShowProfileMenu(!showProfileMenu)}
@@ -375,7 +331,6 @@ const FacultyHeader = ({ onMenuToggle, setActiveTab }) => {
               <ChevronDown className="w-4 h-4 text-muted-foreground" />
             </button>
 
-            {/* Profile Menu Dropdown */}
             <AnimatePresence>
               {showProfileMenu && (
                 <>

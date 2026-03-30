@@ -8,7 +8,6 @@ import {
   BarChart3,
   Settings,
   X,
-  GraduationCap,
   Shield,
   LogOut,
   User,
@@ -19,7 +18,7 @@ import { useUser } from "../context/UserContext";
 
 const FacultySidebar = ({ activeTab, setActiveTab, isOpen, onClose }) => {
   const navigate = useNavigate();
-  const { setUser } = useUser();
+  const { logout } = useUser();
 
   const menuItems = [
     {
@@ -67,25 +66,19 @@ const FacultySidebar = ({ activeTab, setActiveTab, isOpen, onClose }) => {
     },
   ];
 
-  const handleLogout = () => {
-    sessionStorage.setItem("loggedOut", "true");
-    setUser(null);
-    localStorage.removeItem("user");
-    localStorage.removeItem("token");
+  const handleLogout = async () => {
+    await logout();
     toast.success("Logged out successfully! 👋");
     navigate("/");
   };
 
   const handleMenuClick = (itemId) => {
     setActiveTab(itemId);
-    if (window.innerWidth < 1024) {
-      onClose();
-    }
+    if (window.innerWidth < 1024) onClose();
   };
 
   return (
     <>
-      {/* Mobile Overlay */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -98,7 +91,6 @@ const FacultySidebar = ({ activeTab, setActiveTab, isOpen, onClose }) => {
         )}
       </AnimatePresence>
 
-      {/* Sidebar */}
       <motion.aside
         className={`fixed lg:sticky top-0 left-0 h-screen bg-card border-r border-border z-50 lg:z-auto flex flex-col ${
           isOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
@@ -107,7 +99,6 @@ const FacultySidebar = ({ activeTab, setActiveTab, isOpen, onClose }) => {
         initial={false}
         transition={{ type: "spring", damping: 20, stiffness: 300 }}
       >
-        {/* Header - Aligned with main header height */}
         <div className="h-16 px-6 flex items-center justify-between border-b border-border">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-gradient-to-br from-accent to-primary rounded-xl flex items-center justify-center shadow-lg">
@@ -126,7 +117,6 @@ const FacultySidebar = ({ activeTab, setActiveTab, isOpen, onClose }) => {
           </button>
         </div>
 
-        {/* Navigation */}
         <nav className="flex-1 p-4 overflow-y-auto">
           <div className="space-y-1">
             {menuItems.map((item) => {
@@ -146,7 +136,11 @@ const FacultySidebar = ({ activeTab, setActiveTab, isOpen, onClose }) => {
                   whileTap={{ scale: 0.98 }}
                 >
                   <Icon
-                    className={`w-5 h-5 flex-shrink-0 ${isActive ? "text-white" : "text-muted-foreground group-hover:text-foreground"}`}
+                    className={`w-5 h-5 flex-shrink-0 ${
+                      isActive
+                        ? "text-white"
+                        : "text-muted-foreground group-hover:text-foreground"
+                    }`}
                   />
                   <div className="flex-1 text-left min-w-0">
                     <p
@@ -173,7 +167,6 @@ const FacultySidebar = ({ activeTab, setActiveTab, isOpen, onClose }) => {
           </div>
         </nav>
 
-        {/* Footer - Logout */}
         <div className="p-4 border-t border-border">
           <motion.button
             onClick={handleLogout}

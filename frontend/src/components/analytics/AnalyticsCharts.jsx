@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   LineChart,
@@ -25,14 +25,14 @@ import {
   Clock,
   Target,
   Award,
-  Calendar,
   BarChart3,
   Activity,
   Zap,
 } from "lucide-react";
 import { useUser } from "../context/UserContext";
+import { analyticsData } from "../../data/mockData";
 
-// Custom Tooltip Components for Dark Mode Fix
+// Custom Tooltip Components (dark mode friendly)
 const CustomTooltip = ({ active, payload, label }) => {
   if (active && payload && payload.length) {
     return (
@@ -93,82 +93,124 @@ const AnalyticsCharts = () => {
   const { user } = useUser();
   const [timeRange, setTimeRange] = useState("week"); // week, month, year
 
-  // Mock data for charts
-  const weeklyData = [
-    { name: "Mon", xp: 120, lessons: 3, time: 45 },
-    { name: "Tue", xp: 180, lessons: 5, time: 68 },
-    { name: "Wed", xp: 150, lessons: 4, time: 52 },
-    { name: "Thu", xp: 220, lessons: 6, time: 85 },
-    { name: "Fri", xp: 190, lessons: 5, time: 71 },
-    { name: "Sat", xp: 280, lessons: 8, time: 120 },
-    { name: "Sun", xp: 160, lessons: 4, time: 60 },
-  ];
-
-  const courseProgress = [
-    { name: "JavaScript", value: 85, color: "hsl(var(--primary))" },
-    { name: "React", value: 65, color: "hsl(var(--accent))" },
-    { name: "Node.js", value: 45, color: "hsl(var(--success))" },
-    { name: "TypeScript", value: 30, color: "hsl(var(--warning))" },
-  ];
-
-  const skillsData = [
-    { subject: "Frontend", A: 85, fullMark: 100 },
-    { subject: "Backend", A: 70, fullMark: 100 },
-    { subject: "Database", A: 60, fullMark: 100 },
-    { subject: "DevOps", A: 45, fullMark: 100 },
-    { subject: "Testing", A: 75, fullMark: 100 },
-    { subject: "Design", A: 55, fullMark: 100 },
-  ];
-
-  const stats = [
-    {
-      icon: TrendingUp,
-      label: "Total XP",
-      value: user?.totalXP || 2850,
-      change: "+12%",
-      changePositive: true,
-      color: "text-primary",
-      bgColor: "bg-primary/10",
-    },
-    {
-      icon: Clock,
-      label: "Study Time",
-      value: "42.5h",
-      change: "+8%",
-      changePositive: true,
-      color: "text-accent",
-      bgColor: "bg-accent/10",
-    },
-    {
-      icon: Target,
-      label: "Accuracy",
-      value: "87%",
-      change: "+3%",
-      changePositive: true,
-      color: "text-success",
-      bgColor: "bg-success/10",
-    },
-    {
-      icon: Award,
-      label: "Completed",
-      value: "24",
-      change: "+5",
-      changePositive: true,
-      color: "text-warning",
-      bgColor: "bg-warning/10",
-    },
-  ];
-
   const timeRanges = [
     { value: "week", label: "Week" },
     { value: "month", label: "Month" },
     { value: "year", label: "Year" },
   ];
 
-  // Custom label for Pie Chart
-  const renderCustomLabel = ({ name, value }) => {
-    return `${name}: ${value}%`;
-  };
+  /**
+   * Build chart datasets based on selected range.
+   * `analyticsData[timeRange]` has parallel arrays: labels, xpData, lessonsData, timeData, accuracyData
+   */
+  const activitySeries = useMemo(() => {
+    const range = analyticsData?.[timeRange] || analyticsData.week;
+
+    const labels = range.labels || [];
+    const xpData = range.xpData || [];
+    const lessonsData = range.lessonsData || [];
+    const timeData = range.timeData || [];
+    const accuracyData = range.accuracyData || [];
+
+    return labels.map((label, i) => ({
+      name: label,
+      xp: xpData[i] ?? 0,
+      lessons: lessonsData[i] ?? 0,
+      time: timeData[i] ?? 0,
+      accuracy: accuracyData[i] ?? 0,
+    }));
+  }, [timeRange]);
+
+  const courseProgress = useMemo(() => {
+    const perf = analyticsData?.coursePerformance || [];
+    return perf.map((c) => ({
+      name: c.name,
+      value: c.progress,
+      color: c.color,
+    }));
+  }, []);
+
+  const skillsData = useMemo(() => {
+    // Your analyticsData.skillsData is {subject, value, fullMark}
+    // Recharts radar expects a consistent key (we'll use "value")
+    const s = analyticsData?.skillsData || [];
+    return s.map((x) => ({
+      subject: x.subject,
+      value: x.value,
+      fullMark: x.fullMark ?? 100,
+    }));
+  }, []);
+
+  const rangeSummary = analyticsData?.[timeRange] || analyticsData.week;
+
+  const stats = useMemo(() => {
+    const totalXP = rangeSummary.totalXP ?? 0;
+    const totalLessons = rangeSummary.totalLessons ?? 0;
+    const avgAccuracy = rangeSummary.avgAccuracy ?? 0;
+
+    // time is stored as minutes in analyticsData
+    const totalTimeMinutes = rangeSummary.totalTime ?? 0;
+    const totalTimeHours = (totalTimeMinutes / 60).toFixed(1);
+
+    // "change" is mocked as improvement
+    const improvement = rangeSummary.improvement ?? 0;
+    const changeText =
+      improvement >= 0 ? `+${improvement}%` : `${improvement}%`;
+
+    return [
+      {
+        icon: TrendingUp,
+        label: "Total XP",
+        value: user?.totalXP || totalXP,
+        change: changeText,
+        changePositive: improvement >= 0,
+        color: "text-primary",
+        bgColor: "bg-primary/10",
+      },
+      {
+        icon: Clock,
+        label: "Study Time",
+        value: `${totalTimeHours}h`,
+        change: changeText,
+        changePositive: improvement >= 0,
+        color: "text-accent",
+        bgColor: "bg-accent/10",
+      },
+      {
+        icon: Target,
+        label: "Accuracy",
+        value: `${avgAccuracy}%`,
+        change: changeText,
+        changePositive: improvement >= 0,
+        color: "text-success",
+        bgColor: "bg-success/10",
+      },
+      {
+        icon: Award,
+        label: "Lessons",
+        value: `${totalLessons}`,
+        change: changeText,
+        changePositive: improvement >= 0,
+        color: "text-warning",
+        bgColor: "bg-warning/10",
+      },
+    ];
+  }, [rangeSummary, user]);
+
+  const headerSubtitle = useMemo(() => {
+    if (timeRange === "week") return "Last 7 days";
+    if (timeRange === "month") return "Last 4 weeks";
+    return "Last 12 months";
+  }, [timeRange]);
+
+  const timeUnitLabel = useMemo(() => {
+    // Your mock timeData is minutes across all ranges
+    if (timeRange === "year") return "Minutes per month";
+    if (timeRange === "month") return "Minutes per week";
+    return "Minutes per day";
+  }, [timeRange]);
+
+  const renderCustomLabel = ({ name, value }) => `${name}: ${value}%`;
 
   return (
     <div className="min-h-screen bg-background transition-colors duration-300">
@@ -263,11 +305,13 @@ const AnalyticsCharts = () => {
                 <h3 className="text-lg sm:text-xl font-black text-foreground">
                   XP Progress
                 </h3>
-                <p className="text-xs text-muted-foreground">Last 7 days</p>
+                <p className="text-xs text-muted-foreground">
+                  {headerSubtitle}
+                </p>
               </div>
             </div>
             <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={weeklyData}>
+              <LineChart data={activitySeries}>
                 <CartesianGrid
                   strokeDasharray="3 3"
                   stroke="hsl(var(--border))"
@@ -286,6 +330,7 @@ const AnalyticsCharts = () => {
                 <Line
                   type="monotone"
                   dataKey="xp"
+                  name="XP"
                   stroke="hsl(var(--primary))"
                   strokeWidth={3}
                   dot={{ fill: "hsl(var(--primary))", r: 5 }}
@@ -310,11 +355,11 @@ const AnalyticsCharts = () => {
                 <h3 className="text-lg sm:text-xl font-black text-foreground">
                   Study Time
                 </h3>
-                <p className="text-xs text-muted-foreground">Minutes per day</p>
+                <p className="text-xs text-muted-foreground">{timeUnitLabel}</p>
               </div>
             </div>
             <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={weeklyData}>
+              <BarChart data={activitySeries}>
                 <CartesianGrid
                   strokeDasharray="3 3"
                   stroke="hsl(var(--border))"
@@ -332,6 +377,7 @@ const AnalyticsCharts = () => {
                 <Legend />
                 <Bar
                   dataKey="time"
+                  name="Minutes"
                   fill="hsl(var(--accent))"
                   radius={[8, 8, 0, 0]}
                 />
@@ -339,7 +385,7 @@ const AnalyticsCharts = () => {
             </ResponsiveContainer>
           </motion.div>
 
-          {/* Course Distribution - FIXED PIE CHART TOOLTIP */}
+          {/* Course Progress Pie */}
           <motion.div
             className="bg-card rounded-2xl p-5 sm:p-6 lg:p-8 border border-border shadow-lg"
             initial={{ opacity: 0, y: 20 }}
@@ -378,7 +424,7 @@ const AnalyticsCharts = () => {
             </ResponsiveContainer>
           </motion.div>
 
-          {/* Skills Radar - FIXED TOOLTIP */}
+          {/* Skills Radar */}
           <motion.div
             className="bg-card rounded-2xl p-5 sm:p-6 lg:p-8 border border-border shadow-lg"
             initial={{ opacity: 0, y: 20 }}
@@ -412,7 +458,7 @@ const AnalyticsCharts = () => {
                 />
                 <Radar
                   name="Skills"
-                  dataKey="A"
+                  dataKey="value"
                   stroke="hsl(var(--primary))"
                   fill="hsl(var(--primary))"
                   fillOpacity={0.6}
@@ -439,28 +485,43 @@ const AnalyticsCharts = () => {
               </div>
               <div className="flex-1">
                 <h3 className="text-xl sm:text-2xl font-black text-foreground mb-3">
-                  📊 Weekly Insights
+                  📊{" "}
+                  {timeRange === "week"
+                    ? "Weekly"
+                    : timeRange === "month"
+                      ? "Monthly"
+                      : "Yearly"}{" "}
+                  Insights
                 </h3>
+
                 <div className="space-y-2 text-sm sm:text-base text-muted-foreground">
                   <p>
-                    ✨ You've earned{" "}
-                    <span className="font-bold text-primary">280 XP</span> this
-                    week - your best yet!
+                    ✨ Best performance:{" "}
+                    <span className="font-bold text-primary">
+                      {rangeSummary.bestDay}
+                    </span>{" "}
+                    with{" "}
+                    <span className="font-bold text-primary">
+                      {rangeSummary.bestXP} XP
+                    </span>
                   </p>
                   <p>
-                    🔥 Your{" "}
-                    <span className="font-bold text-accent">7-day streak</span>{" "}
-                    is keeping you in the top 10%
+                    📈 Improvement:{" "}
+                    <span className="font-bold text-success">
+                      {rangeSummary.improvement}%
+                    </span>
                   </p>
                   <p>
-                    📈 Study time increased by{" "}
-                    <span className="font-bold text-success">15%</span> compared
-                    to last week
+                    🎯 Avg accuracy:{" "}
+                    <span className="font-bold text-warning">
+                      {rangeSummary.avgAccuracy}%
+                    </span>
                   </p>
                   <p>
-                    🎯 You're on track to complete{" "}
-                    <span className="font-bold text-warning">3 courses</span>{" "}
-                    this month
+                    ⏱️ Total study time:{" "}
+                    <span className="font-bold text-accent">
+                      {(rangeSummary.totalTime / 60).toFixed(1)}h
+                    </span>
                   </p>
                 </div>
               </div>

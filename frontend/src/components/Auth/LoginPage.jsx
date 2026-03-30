@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import {
   Mail,
@@ -16,17 +16,22 @@ import authService from "../../services/authService";
 
 const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
   const navigate = useNavigate();
+
   const [formData, setFormData] = useState({
     email: "",
     password: "",
     role: "student",
   });
+
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+
   useEffect(() => {
-    sessionStorage.removeItem("loggedOut");
+    mountedRef.current = true;
 
     const rememberedUser = localStorage.getItem("rememberedUser");
     if (rememberedUser) {
@@ -34,8 +39,8 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
         const { email, role } = JSON.parse(rememberedUser);
         setFormData((prev) => ({
           ...prev,
-          email,
-          role,
+          email: email || "",
+          role: role || "student",
         }));
         setRememberMe(true);
       } catch (error) {
@@ -43,74 +48,33 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
         localStorage.removeItem("rememberedUser");
       }
     }
+
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
-    });
+    const { name, value } = e.target;
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleRoleSelect = (role) => {
-    setFormData({
-      ...formData,
-      role,
-    });
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    if (!formData.email || !formData.password) {
-      toast.error("Please fill in all fields");
-      return;
-    }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(formData.email)) {
-      toast.error("Please enter a valid email address");
-      return;
-    }
-
-    if (formData.password.length < 6) {
-      toast.error("Password must be at least 6 characters");
-      return;
-    }
-
-    setIsLoading(true);
-
-    try {
-      // Call backend login API
-      const response = await authService.login({
-        email: formData.email,
-        password: formData.password,
-        role: formData.role,
-      });
-
-      if (!response.user) {
-        toast.error("Login failed");
-        setIsLoading(false);
-        return;
-      }
-
-      // Successful login
-      performLogin(response.user);
-      setIsLoading(false);
-    } catch (error) {
-      console.error("Login error:", error);
-      const errorMessage =
-        error.msg || "Invalid credentials. Please try again.";
-      toast.error(errorMessage);
-      setIsLoading(false);
-    }
+    setFormData((prev) => ({ ...prev, role }));
   };
 
   const performLogin = (user) => {
     const currentTime = new Date().getTime();
 
-    sessionStorage.removeItem("loggedOut");
-    localStorage.setItem(`lastLogin_${user.email}`, currentTime.toString());
+    // ✅ successful login clears global loggedOut flag
+    localStorage.removeItem("loggedOut");
+
+    // Tell UserContext where to persist user (local vs session)
+    sessionStorage.setItem("auth_persist", rememberMe ? "local" : "session");
+
+    try {
+      localStorage.setItem(`lastLogin_${user.email}`, currentTime.toString());
+    } catch {}
 
     if (rememberMe) {
       localStorage.setItem(
@@ -124,16 +88,62 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
       localStorage.removeItem("rememberedUser");
     }
 
-    toast.success(`Welcome back, ${user.name}! 🎉`);
+    toast.success(`Welcome back, ${user.name}!`);
     onLogin(user);
 
     setTimeout(() => {
-      if (user.role === "faculty") {
-        navigate("/faculty/dashboard");
-      } else {
-        navigate("/dashboard");
+      navigate(user.role === "faculty" ? "/faculty/dashboard" : "/dashboard");
+    }, 50);
+  };
+
+  const handleSubmit = async (e) => {
+    if (e?.type && e.type !== "submit") return;
+    e.preventDefault();
+
+    if (submittingRef.current || isLoading) return;
+    submittingRef.current = true;
+
+    const email = formData.email?.trim();
+    const password = formData.password ?? "";
+    const role = formData.role;
+
+    try {
+      if (!email || !password) {
+        toast.error("Please fill in all fields");
+        return;
       }
-    }, 100);
+
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(email)) {
+        toast.error("Please enter a valid email address");
+        return;
+      }
+
+      if (password.length < 6) {
+        toast.error("Password must be at least 6 characters");
+        return;
+      }
+
+      setIsLoading(true);
+
+      const response = await authService.login(
+        { email, password, role, rememberMe },
+        { rememberMe },
+      );
+
+      if (!response?.user) {
+        toast.error("Login failed");
+        return;
+      }
+
+      performLogin(response.user);
+    } catch (error) {
+      console.error("Login error:", error);
+      toast.error(error?.msg || "Invalid email or password");
+    } finally {
+      if (mountedRef.current) setIsLoading(false);
+      submittingRef.current = false;
+    }
   };
 
   return (
@@ -187,6 +197,7 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
             onClick={onBack}
             className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors mb-6"
             disabled={isLoading}
+            type="button"
           >
             <ChevronLeft className="w-5 h-5" />
             <span className="text-sm font-semibold">Back</span>
@@ -239,7 +250,7 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             {/* Email */}
             <div>
               <label className="block text-sm font-semibold text-foreground mb-2">
@@ -255,7 +266,7 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
                   placeholder="your.email@example.com"
                   disabled={isLoading}
                   className="w-full pl-11 pr-4 py-3 bg-muted rounded-xl border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
-                  required
+                  autoComplete="email"
                 />
               </div>
             </div>
@@ -275,13 +286,14 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
                   placeholder="Enter your password"
                   disabled={isLoading}
                   className="w-full pl-11 pr-11 py-3 bg-muted rounded-xl border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
-                  required
+                  autoComplete="current-password"
                 />
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
+                  onClick={() => setShowPassword((s) => !s)}
                   disabled={isLoading}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? (
                     <EyeOff className="w-5 h-5" />
@@ -306,6 +318,7 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
                   Remember me
                 </span>
               </label>
+
               <button
                 type="button"
                 disabled={isLoading}
@@ -323,7 +336,7 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
             >
               {isLoading ? (
                 <>
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                   Logging in...
                 </>
               ) : (
@@ -338,7 +351,7 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
           {/* Divider */}
           <div className="relative my-6">
             <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-border"></div>
+              <div className="w-full border-t border-border" />
             </div>
             <div className="relative flex justify-center text-sm">
               <span className="px-4 bg-card text-muted-foreground">or</span>
@@ -347,11 +360,12 @@ const LoginPage = ({ onLogin, onBack, onGoToSignUp }) => {
 
           {/* Sign Up Link */}
           <p className="text-center text-sm text-muted-foreground">
-            Don't have an account?{" "}
+            Don&apos;t have an account?{" "}
             <button
               onClick={onGoToSignUp}
               disabled={isLoading}
               className="text-primary font-bold hover:underline disabled:opacity-50"
+              type="button"
             >
               Sign up here
             </button>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   CheckCircle2,
@@ -18,15 +18,19 @@ import {
 } from "lucide-react";
 import { toast } from "react-hot-toast";
 import { useUser } from "../context/UserContext";
+import courseService from "../../services/courseService";
 
-// Mock quiz data
+// OPTIONAL: Mock showcase data (env-controlled)
+// eslint-disable-next-line no-unused-vars
+import { courses as mockCourses } from "../../data/mockData";
+
+// Mock quiz data (keep for showcase mode)
 const mockQuizzes = {
   1: {
-    // JavaScript Fundamentals
     id: 1,
     title: "JavaScript Fundamentals Quiz",
     description: "Test your knowledge of JavaScript basics",
-    timeLimit: 300, // 5 minutes in seconds
+    timeLimit: 300,
     passingScore: 70,
     xpReward: 100,
     questions: [
@@ -84,7 +88,6 @@ const mockQuizzes = {
     ],
   },
   2: {
-    // React Development
     id: 2,
     title: "React Basics Quiz",
     description: "Test your React fundamentals",
@@ -130,8 +133,50 @@ const mockQuizzes = {
   },
 };
 
-const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
+const normalizeQuiz = (quiz) => {
+  if (!quiz) return null;
+
+  const questions = Array.isArray(quiz.questions) ? quiz.questions : [];
+  if (!questions.length) return null;
+
+  return {
+    title: quiz.title || "Lesson Quiz",
+    description: quiz.description || "",
+    timeLimit: Number.isFinite(quiz.timeLimit) ? quiz.timeLimit : 300,
+    passingScore: Number.isFinite(quiz.passingScore) ? quiz.passingScore : 70,
+    xpReward: Number.isFinite(quiz.xpReward) ? quiz.xpReward : 100,
+    questions: questions.map((q, idx) => ({
+      id: q.id || q._id || idx + 1,
+      question: q.question || "",
+      options: Array.isArray(q.options) ? q.options : [],
+      correctAnswer: Number.isFinite(q.correctAnswer) ? q.correctAnswer : 0,
+      explanation: q.explanation || "",
+    })),
+  };
+};
+
+/**
+ * - VITE_USE_MOCK_DATA=true  => uses mockQuizzes[selectedCourseId]
+ * - VITE_USE_MOCK_DATA=false => fetches course and uses course.lessons[lessonIndex].quiz
+ */
+const QuizSystem = ({
+  selectedCourseId,
+  lessonIndex = 0,
+  setActiveTab,
+  onContinue,
+}) => {
   const { user } = useUser();
+
+  const USE_MOCK_DATA =
+    (import.meta.env.VITE_USE_MOCK_DATA || "").toString().toLowerCase() ===
+    "true";
+
+  const [loading, setLoading] = useState(!USE_MOCK_DATA);
+  const [quiz, setQuiz] = useState(() => {
+    if (USE_MOCK_DATA) return normalizeQuiz(mockQuizzes[selectedCourseId]);
+    return null;
+  });
+
   const [quizState, setQuizState] = useState("start"); // start, active, results
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState({});
@@ -139,8 +184,62 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
   const [score, setScore] = useState(0);
   const [showExplanation, setShowExplanation] = useState(false);
 
-  const quiz = mockQuizzes[selectedCourseId];
+  // Load quiz (API or mock)
+  useEffect(() => {
+    let mounted = true;
 
+    const reset = () => {
+      setQuizState("start");
+      setCurrentQuestionIndex(0);
+      setSelectedAnswers({});
+      setTimeRemaining(0);
+      setScore(0);
+      setShowExplanation(false);
+    };
+
+    const load = async () => {
+      reset();
+
+      if (USE_MOCK_DATA) {
+        setQuiz(normalizeQuiz(mockQuizzes[selectedCourseId]));
+        setLoading(false);
+        return;
+      }
+
+      if (!selectedCourseId) {
+        setQuiz(null);
+        setLoading(false);
+        return;
+      }
+
+      try {
+        setLoading(true);
+        const course = await courseService.getCourseById(selectedCourseId);
+
+        const idx = Number.isFinite(lessonIndex) ? lessonIndex : 0;
+        const lessonQuiz = course?.lessons?.[idx]?.quiz;
+        const normalized = normalizeQuiz(lessonQuiz);
+
+        if (!mounted) return;
+        setQuiz(normalized);
+      } catch (e) {
+        console.error("Failed to load quiz:", e);
+        toast.error(e?.msg || "Failed to load quiz");
+        if (!mounted) return;
+        setQuiz(null);
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+
+    load();
+
+    return () => {
+      mounted = false;
+    };
+  }, [USE_MOCK_DATA, selectedCourseId, lessonIndex]);
+
+  // Timer
   useEffect(() => {
     if (quizState === "active" && timeRemaining > 0) {
       const timer = setInterval(() => {
@@ -155,29 +254,7 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
 
       return () => clearInterval(timer);
     }
-  }, [quizState, timeRemaining]);
-
-  if (!quiz) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="text-center">
-          <div className="w-24 h-24 bg-muted rounded-full flex items-center justify-center mx-auto mb-6">
-            <Brain className="w-12 h-12 text-muted-foreground" />
-          </div>
-          <h3 className="text-2xl font-black text-foreground mb-2">
-            No Quiz Available
-          </h3>
-          <p className="text-muted-foreground">
-            This course doesn't have a quiz yet.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  const currentQuestion = quiz.questions[currentQuestionIndex];
-  const totalQuestions = quiz.questions.length;
-  const progress = ((currentQuestionIndex + 1) / totalQuestions) * 100;
+  }, [quizState, timeRemaining]); // handleSubmitQuiz is stable enough for this usage
 
   const formatTime = (seconds) => {
     const mins = Math.floor(seconds / 60);
@@ -186,6 +263,7 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
   };
 
   const handleStartQuiz = () => {
+    if (!quiz) return;
     setQuizState("active");
     setTimeRemaining(quiz.timeLimit);
     setCurrentQuestionIndex(0);
@@ -202,8 +280,9 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
   };
 
   const handleNextQuestion = () => {
-    if (currentQuestionIndex < totalQuestions - 1) {
-      setCurrentQuestionIndex(currentQuestionIndex + 1);
+    if (!quiz) return;
+    if (currentQuestionIndex < quiz.questions.length - 1) {
+      setCurrentQuestionIndex((i) => i + 1);
       setShowExplanation(false);
     } else {
       handleSubmitQuiz();
@@ -212,20 +291,20 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
 
   const handlePreviousQuestion = () => {
     if (currentQuestionIndex > 0) {
-      setCurrentQuestionIndex(currentQuestionIndex - 1);
+      setCurrentQuestionIndex((i) => i - 1);
       setShowExplanation(false);
     }
   };
 
   const handleSubmitQuiz = () => {
+    if (!quiz) return;
+
     let correctCount = 0;
     quiz.questions.forEach((question, index) => {
-      if (selectedAnswers[index] === question.correctAnswer) {
-        correctCount++;
-      }
+      if (selectedAnswers[index] === question.correctAnswer) correctCount++;
     });
 
-    const finalScore = Math.round((correctCount / totalQuestions) * 100);
+    const finalScore = Math.round((correctCount / quiz.questions.length) * 100);
     setScore(finalScore);
     setQuizState("results");
 
@@ -243,6 +322,47 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
     setScore(0);
     setShowExplanation(false);
   };
+
+  // Loading
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-16 h-16 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+          <p className="text-muted-foreground">Loading quiz...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // No quiz
+  if (!quiz) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-24 h-24 bg-muted rounded-full flex items-center justify-center mx-auto mb-6">
+            <Brain className="w-12 h-12 text-muted-foreground" />
+          </div>
+          <h3 className="text-2xl font-black text-foreground mb-2">
+            No Quiz Available
+          </h3>
+          <p className="text-muted-foreground">
+            This lesson doesn't have a quiz yet.
+          </p>
+          <p className="text-xs text-muted-foreground mt-3">
+            Data source:{" "}
+            <span className="font-semibold text-foreground">
+              {USE_MOCK_DATA ? "Mock showcase" : "MongoDB (API)"}
+            </span>
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const currentQuestion = quiz.questions[currentQuestionIndex];
+  const totalQuestions = quiz.questions.length;
+  const progress = ((currentQuestionIndex + 1) / totalQuestions) * 100;
 
   // Start Screen
   if (quizState === "start") {
@@ -264,6 +384,12 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
               </h1>
               <p className="text-muted-foreground text-lg">
                 {quiz.description}
+              </p>
+              <p className="text-xs text-muted-foreground mt-3">
+                Data source:{" "}
+                <span className="font-semibold text-foreground">
+                  {USE_MOCK_DATA ? "Mock showcase" : "MongoDB (API)"}
+                </span>
               </p>
             </div>
 
@@ -379,7 +505,9 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
                   Time Remaining
                 </p>
                 <div
-                  className={`text-2xl font-black ${timeRemaining < 60 ? "text-destructive" : "text-foreground"}`}
+                  className={`text-2xl font-black ${
+                    timeRemaining < 60 ? "text-destructive" : "text-foreground"
+                  }`}
                 >
                   <Clock className="w-5 h-5 inline mr-2" />
                   {formatTime(timeRemaining)}
@@ -495,7 +623,9 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
                   >
                     <div className="flex items-start gap-2">
                       <Sparkles
-                        className={`w-5 h-5 mt-0.5 ${isCorrect ? "text-success" : "text-warning"}`}
+                        className={`w-5 h-5 mt-0.5 ${
+                          isCorrect ? "text-success" : "text-warning"
+                        }`}
                       />
                       <div>
                         <p className="font-bold text-foreground mb-1">
@@ -651,7 +781,8 @@ const QuizSystem = ({ selectedCourseId, setActiveTab, onContinue }) => {
               {passed && (
                 <button
                   onClick={() => {
-                    // Navigate back to courses
+                    // prefer passed callback
+                    if (typeof onContinue === "function") return onContinue();
                     window.location.href = "/dashboard/courses";
                   }}
                   className="flex-1 px-6 py-3 bg-gradient-to-r from-primary to-accent text-white rounded-xl font-bold hover:opacity-90 transition-all flex items-center justify-center gap-2"
