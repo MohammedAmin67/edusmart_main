@@ -57,6 +57,17 @@ app.use((req, res) => {
 
 app.use((err, req, res, next) => {
   console.error(err.stack);
+
+  if (err?.code === "LIMIT_FILE_SIZE") {
+    return res
+      .status(413)
+      .json({ msg: "Video too large. Max allowed is 250MB." });
+  }
+
+  if (err?.message?.includes("Only video files are allowed")) {
+    return res.status(400).json({ msg: err.message });
+  }
+
   res.status(500).json({ msg: "Server error", error: err.message });
 });
 

@@ -227,9 +227,11 @@ export const uploadCourseThumbnail = async (req, res) => {
       }
     } catch {}
 
-    const uploadRes = await cloudinary.uploader.upload(file.path, {
-      folder: "edusmart/thumbnails",
-      resource_type: "image",
+    const uploadRes = await cloudinary.uploader.upload_large(file.path, {
+      folder: "edusmart/lesson-videos",
+      resource_type: "video",
+      chunk_size: 6 * 1024 * 1024, // 6MB chunks
+      timeout: 120000,
     });
 
     course.thumbnail = uploadRes.secure_url;
@@ -261,23 +263,39 @@ export const uploadLessonVideo = async (req, res) => {
     const file = req.file;
     if (!file) return res.status(400).json({ msg: "No video provided" });
 
-    // delete old video if exists
+    // delete old video if exists (non-blocking)
     try {
       if (lesson.videoPublicId) {
         await cloudinary.uploader.destroy(lesson.videoPublicId, {
           resource_type: "video",
         });
       }
-    } catch {}
+    } catch (destroyErr) {
+      console.warn("Old video cleanup failed:", destroyErr?.message);
+    }
 
-    const uploadRes = await cloudinary.uploader.upload(file.path, {
-      folder: "edusmart/lesson-videos",
-      resource_type: "video",
-    });
+    // Use chunked upload for large files (prevents provider-side 413 in many cases)
+    const uploadLargeToCloudinary = (filePath) =>
+      new Promise((resolve, reject) => {
+        cloudinary.uploader.upload_large(
+          filePath,
+          {
+            folder: "edusmart/lesson-videos",
+            resource_type: "video",
+            chunk_size: 6 * 1024 * 1024, // 6MB chunks
+            timeout: 120000,
+          },
+          (err, result) => {
+            if (err) return reject(err);
+            resolve(result);
+          },
+        );
+      });
+
+    const uploadRes = await uploadLargeToCloudinary(file.path);
 
     lesson.videoUrl = uploadRes.secure_url;
     lesson.videoPublicId = uploadRes.public_id;
-
     await course.save();
 
     return res.json({
@@ -287,6 +305,41 @@ export const uploadLessonVideo = async (req, res) => {
       course,
     });
   } catch (error) {
-    return res.status(500).json({ msg: "Server error", error: error.message });
+    console.error("uploadLessonVideo error:", {
+      message: error?.message,
+      name: error?.name,
+      code: error?.code,
+      http_code: error?.http_code,
+    });
+
+    if (error?.code === "LIMIT_FILE_SIZE") {
+      return res
+        .status(413)
+        .json({ msg: "Video too large. Max allowed is 250MB." });
+    }
+
+    if (error?.http_code === 413) {
+      return res.status(413).json({
+        msg: "Video upload rejected due to size limits. Please compress and retry.",
+      });
+    }
+
+    if (
+      String(error?.message || "")
+        .toLowerCase()
+        .includes("timeout") ||
+      String(error?.message || "")
+        .toLowerCase()
+        .includes("timed out")
+    ) {
+      return res.status(504).json({
+        msg: "Video upload timed out. Please retry with a smaller video.",
+      });
+    }
+
+    return res.status(500).json({
+      msg: "Video upload failed",
+      error: error?.message || "Unknown upload error",
+    });
   }
 };

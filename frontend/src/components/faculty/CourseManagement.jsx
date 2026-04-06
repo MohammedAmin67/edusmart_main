@@ -23,8 +23,11 @@ import {
 import { toast } from "react-hot-toast";
 import courseService from "../../services/courseService";
 
+const MAX_VIDEO_SIZE_MB = 250;
+const MAX_VIDEO_SIZE_BYTES = MAX_VIDEO_SIZE_MB * 1024 * 1024;
+
 const emptyLesson = () => ({
-  _id: undefined, // assigned by Mongo after create/update
+  _id: undefined,
   title: "",
   description: "",
   duration: "",
@@ -39,19 +42,61 @@ const emptyLesson = () => ({
     xpReward: 100,
     questions: [],
   },
-  _localVideoFile: null, // client-only
+  _localVideoFile: null,
   videoUrl: "",
 });
+
+const sanitizeQuiz = (quiz) => {
+  if (!quiz) return undefined;
+
+  const questions = (quiz.questions || [])
+    .map((q) => {
+      const question = (q.question || "").trim();
+      const options = Array.isArray(q.options)
+        ? q.options.map((o) => (o || "").trim())
+        : [];
+
+      if (!question) return null;
+      if (options.length !== 4) return null;
+      if (options.some((o) => !o)) return null;
+
+      const correctAnswer = Number(q.correctAnswer);
+
+      return {
+        question,
+        options,
+        correctAnswer:
+          Number.isInteger(correctAnswer) &&
+          correctAnswer >= 0 &&
+          correctAnswer <= 3
+            ? correctAnswer
+            : 0,
+        explanation: (q.explanation || "").trim(),
+      };
+    })
+    .filter(Boolean);
+
+  if (questions.length === 0) return undefined;
+
+  return {
+    title: (quiz.title || "").trim(),
+    description: (quiz.description || "").trim(),
+    timeLimit: Number(quiz.timeLimit || 300),
+    passingScore: Number(quiz.passingScore || 70),
+    xpReward: Number(quiz.xpReward || 100),
+    questions,
+  };
+};
 
 const CourseManagement = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
 
   const [showBuilder, setShowBuilder] = useState(false);
-  const [builderStep, setBuilderStep] = useState(1); // 1 info, 2 lessons, 3 review
+  const [builderStep, setBuilderStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const [selectedCourse, setSelectedCourse] = useState(null); // for edit (basic)
+  const [selectedCourse, setSelectedCourse] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
 
   const [courses, setCourses] = useState([]);
@@ -99,6 +144,21 @@ const CourseManagement = () => {
     });
   }, [courses, searchQuery, filterStatus]);
 
+  const reviewStats = useMemo(() => {
+    const lessons = draftCourse.lessons || [];
+    return {
+      lessons: lessons.length,
+      lessonsWithVideo: lessons.filter((l) => !!l._localVideoFile).length,
+      lessonsWithQuiz: lessons.filter(
+        (l) => (l.quiz?.questions || []).length > 0,
+      ).length,
+      totalQuizQuestions: lessons.reduce(
+        (sum, l) => sum + (l.quiz?.questions?.length || 0),
+        0,
+      ),
+    };
+  }, [draftCourse.lessons]);
+
   const resetBuilder = () => {
     setBuilderStep(1);
     setDraftCourse({
@@ -125,11 +185,36 @@ const CourseManagement = () => {
 
   const validateLessons = () => {
     if (!draftCourse.lessons?.length) return "Add at least 1 lesson";
+
     for (let i = 0; i < draftCourse.lessons.length; i++) {
       const l = draftCourse.lessons[i];
+
       if (!l.title?.trim()) return `Lesson ${i + 1}: title is required`;
-      // video is optional but recommended
+
+      if (l._localVideoFile) {
+        if (!l._localVideoFile.type?.startsWith("video/")) {
+          return `Lesson ${i + 1}: only video files are allowed`;
+        }
+        if (l._localVideoFile.size > MAX_VIDEO_SIZE_BYTES) {
+          return `Lesson ${i + 1}: video too large (max ${MAX_VIDEO_SIZE_MB}MB)`;
+        }
+      }
+
+      const questions = l.quiz?.questions || [];
+      for (let q = 0; q < questions.length; q++) {
+        const qq = questions[q];
+        if (!(qq.question || "").trim()) {
+          return `Lesson ${i + 1}, Quiz Q${q + 1}: question is required`;
+        }
+        if (!Array.isArray(qq.options) || qq.options.length !== 4) {
+          return `Lesson ${i + 1}, Quiz Q${q + 1}: 4 options are required`;
+        }
+        if (qq.options.some((o) => !(o || "").trim())) {
+          return `Lesson ${i + 1}, Quiz Q${q + 1}: all options are required`;
+        }
+      }
     }
+
     return null;
   };
 
@@ -141,8 +226,9 @@ const CourseManagement = () => {
     if (err2) return toast.error(err2);
 
     setIsSubmitting(true);
+    const uploadErrors = [];
+
     try {
-      // 1) Create course with lessons metadata (no video files yet)
       const lessonsPayload = draftCourse.lessons.map((l, idx) => ({
         title: l.title,
         description: l.description,
@@ -150,7 +236,7 @@ const CourseManagement = () => {
         order: Number.isFinite(l.order) ? l.order : idx,
         transcript: l.transcript || "",
         keyPoints: Array.isArray(l.keyPoints) ? l.keyPoints : [],
-        quiz: l.quiz || undefined,
+        quiz: sanitizeQuiz(l.quiz),
       }));
 
       const created = await courseService.createCourse({
@@ -163,27 +249,40 @@ const CourseManagement = () => {
       });
 
       const courseId = created?.course?._id;
-      if (!courseId)
-        throw new Error("Course creation did not return course id");
+      const createdCourse = created?.course;
 
-      // 2) Upload videos per lesson (if any)
-      const createdCourse = created.course;
+      if (!courseId || !createdCourse) {
+        throw new Error("Course creation did not return course data");
+      }
 
       for (let i = 0; i < draftCourse.lessons.length; i++) {
         const localLesson = draftCourse.lessons[i];
         const savedLesson = createdCourse.lessons?.[i];
-        if (!savedLesson?._id) continue;
+        if (!savedLesson?._id || !localLesson._localVideoFile) continue;
 
-        if (localLesson._localVideoFile) {
+        try {
           await courseService.uploadLessonVideo(
             courseId,
             savedLesson._id,
             localLesson._localVideoFile,
           );
+        } catch (e) {
+          uploadErrors.push(
+            `Lesson ${i + 1}: ${e?.msg || e?.message || "Video upload failed"}`,
+          );
         }
       }
 
-      toast.success("Course created successfully! 🎉");
+      if (uploadErrors.length > 0) {
+        toast(
+          `Course created successfully. ${uploadErrors.length} video upload(s) failed. You can retry from Edit Course.`,
+          { icon: "⚠️" },
+        );
+        console.warn("Video upload errors:", uploadErrors);
+      } else {
+        toast.success("Course created successfully! 🎉");
+      }
+
       setShowBuilder(false);
       resetBuilder();
       fetchCourses();
@@ -334,7 +433,6 @@ const CourseManagement = () => {
   return (
     <div className="min-h-screen bg-background p-4 sm:p-6 lg:p-8">
       <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header */}
         <motion.div
           className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
           initial={{ opacity: 0, y: -20 }}
@@ -357,7 +455,6 @@ const CourseManagement = () => {
           </button>
         </motion.div>
 
-        {/* Stats */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <motion.div
             className="bg-card rounded-2xl p-6 border border-border shadow-lg"
@@ -422,7 +519,6 @@ const CourseManagement = () => {
           </motion.div>
         </div>
 
-        {/* Search & Filter */}
         <motion.div
           className="bg-card rounded-2xl p-6 border border-border shadow-lg"
           initial={{ opacity: 0, y: 20 }}
@@ -455,7 +551,6 @@ const CourseManagement = () => {
           </div>
         </motion.div>
 
-        {/* Courses Grid */}
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredCourses.map((course, index) => (
             <motion.div
@@ -501,7 +596,9 @@ const CourseManagement = () => {
                     {course.category}
                   </div>
                   <div
-                    className={`px-2 py-1 rounded text-xs font-bold border ${getLevelColor(course.difficulty)}`}
+                    className={`px-2 py-1 rounded text-xs font-bold border ${getLevelColor(
+                      course.difficulty,
+                    )}`}
                   >
                     {course.difficulty}
                   </div>
@@ -572,7 +669,6 @@ const CourseManagement = () => {
         )}
       </div>
 
-      {/* ========================= Course Builder Modal ========================= */}
       <AnimatePresence>
         {showBuilder && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -582,7 +678,6 @@ const CourseManagement = () => {
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.96, opacity: 0 }}
             >
-              {/* Header */}
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <h3 className="text-2xl font-black text-foreground">
@@ -605,19 +700,15 @@ const CourseManagement = () => {
                 </button>
               </div>
 
-              {/* Stepper */}
               <div className="grid grid-cols-3 gap-2 mb-6">
                 {[1, 2, 3].map((s) => (
                   <div
                     key={s}
-                    className={`h-2 rounded-full ${
-                      builderStep >= s ? "bg-primary" : "bg-muted"
-                    }`}
+                    className={`h-2 rounded-full ${builderStep >= s ? "bg-primary" : "bg-muted"}`}
                   />
                 ))}
               </div>
 
-              {/* Step 1: Info */}
               {builderStep === 1 && (
                 <div className="space-y-4">
                   <div>
@@ -628,7 +719,10 @@ const CourseManagement = () => {
                       type="text"
                       value={draftCourse.title}
                       onChange={(e) =>
-                        setDraftCourse((p) => ({ ...p, title: e.target.value }))
+                        setDraftCourse((p) => ({
+                          ...p,
+                          title: e.target.value,
+                        }))
                       }
                       placeholder="e.g., JavaScript Fundamentals"
                       className="w-full px-4 py-3 bg-muted rounded-xl border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
@@ -749,7 +843,6 @@ const CourseManagement = () => {
                 </div>
               )}
 
-              {/* Step 2: Lessons */}
               {builderStep === 2 && (
                 <div className="space-y-5">
                   <div className="flex items-center justify-between">
@@ -778,7 +871,7 @@ const CourseManagement = () => {
                               Lesson {idx + 1}
                             </p>
                             <p className="text-xs text-muted-foreground">
-                              Upload MP4 + add key points, transcript, quiz
+                              Add content, video, key points, and quiz questions
                             </p>
                           </div>
                           <button
@@ -834,7 +927,6 @@ const CourseManagement = () => {
                           />
                         </div>
 
-                        {/* Video Upload */}
                         <div className="mt-4">
                           <label className="block text-sm font-semibold text-foreground mb-2">
                             Lesson Video (MP4)
@@ -856,26 +948,29 @@ const CourseManagement = () => {
                                 onChange={(e) => {
                                   const file = e.target.files?.[0];
                                   if (!file) return;
+
                                   if (file.type !== "video/mp4") {
                                     toast.error("Please upload an MP4 file");
                                     return;
                                   }
-                                  // 200MB guard (optional)
-                                  if (file.size > 200 * 1024 * 1024) {
-                                    toast.error("Video too large (max 200MB)");
+
+                                  if (file.size > MAX_VIDEO_SIZE_BYTES) {
+                                    toast.error(
+                                      `Video too large (max ${MAX_VIDEO_SIZE_MB}MB)`,
+                                    );
                                     return;
                                   }
+
                                   updateLesson(idx, { _localVideoFile: file });
                                 }}
                               />
                             </label>
                             <div className="text-xs text-muted-foreground">
-                              Tip: keep videos short for mobile users.
+                              Max {MAX_VIDEO_SIZE_MB}MB per video.
                             </div>
                           </div>
                         </div>
 
-                        {/* Key Points */}
                         <div className="mt-5">
                           <div className="flex items-center justify-between mb-2">
                             <label className="text-sm font-semibold text-foreground flex items-center gap-2">
@@ -919,7 +1014,6 @@ const CourseManagement = () => {
                           </div>
                         </div>
 
-                        {/* Transcript */}
                         <div className="mt-5">
                           <label className="text-sm font-semibold text-foreground flex items-center gap-2 mb-2">
                             <FileText className="w-4 h-4 text-primary" />
@@ -935,7 +1029,6 @@ const CourseManagement = () => {
                           />
                         </div>
 
-                        {/* Quiz */}
                         <div className="mt-5">
                           <div className="flex items-center justify-between mb-2">
                             <label className="text-sm font-semibold text-foreground flex items-center gap-2">
@@ -952,34 +1045,116 @@ const CourseManagement = () => {
                           </div>
 
                           <div className="grid sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs text-muted-foreground mb-1">
+                                Quiz title
+                              </label>
+                              <input
+                                value={lesson.quiz?.title || ""}
+                                onChange={(e) =>
+                                  updateLesson(idx, {
+                                    quiz: {
+                                      ...(lesson.quiz || {}),
+                                      title: e.target.value,
+                                    },
+                                  })
+                                }
+                                className="w-full px-4 py-2.5 bg-background rounded-xl border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                                placeholder="e.g., Basics Quiz"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs text-muted-foreground mb-1">
+                                Time limit (seconds)
+                              </label>
+                              <input
+                                type="number"
+                                value={lesson.quiz?.timeLimit ?? 300}
+                                onChange={(e) =>
+                                  updateLesson(idx, {
+                                    quiz: {
+                                      ...(lesson.quiz || {}),
+                                      timeLimit: Number(e.target.value || 300),
+                                    },
+                                  })
+                                }
+                                className="w-full px-4 py-2.5 bg-background rounded-xl border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                                placeholder="300"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="mt-3">
+                            <label className="block text-xs text-muted-foreground mb-1">
+                              Quiz description (optional)
+                            </label>
                             <input
-                              value={lesson.quiz?.title || ""}
+                              value={lesson.quiz?.description || ""}
                               onChange={(e) =>
                                 updateLesson(idx, {
                                   quiz: {
                                     ...(lesson.quiz || {}),
-                                    title: e.target.value,
+                                    description: e.target.value,
                                   },
                                 })
                               }
-                              className="px-4 py-2.5 bg-background rounded-xl border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                              placeholder="Quiz title (optional)"
-                            />
-                            <input
-                              type="number"
-                              value={lesson.quiz?.timeLimit ?? 300}
-                              onChange={(e) =>
-                                updateLesson(idx, {
-                                  quiz: {
-                                    ...(lesson.quiz || {}),
-                                    timeLimit: Number(e.target.value || 0),
-                                  },
-                                })
-                              }
-                              className="px-4 py-2.5 bg-background rounded-xl border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                              placeholder="Time limit (seconds)"
+                              className="w-full px-4 py-2.5 bg-background rounded-xl border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                              placeholder="Short quiz description"
                             />
                           </div>
+
+                          <div className="grid sm:grid-cols-2 gap-3 mt-3">
+                            <div>
+                              <label className="block text-xs text-muted-foreground mb-1">
+                                Passing score (%)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={lesson.quiz?.passingScore ?? 70}
+                                onChange={(e) =>
+                                  updateLesson(idx, {
+                                    quiz: {
+                                      ...(lesson.quiz || {}),
+                                      passingScore: Number(
+                                        e.target.value || 70,
+                                      ),
+                                    },
+                                  })
+                                }
+                                className="w-full px-4 py-2.5 bg-background rounded-xl border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                                placeholder="70"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs text-muted-foreground mb-1">
+                                XP reward
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={lesson.quiz?.xpReward ?? 100}
+                                onChange={(e) =>
+                                  updateLesson(idx, {
+                                    quiz: {
+                                      ...(lesson.quiz || {}),
+                                      xpReward: Number(e.target.value || 100),
+                                    },
+                                  })
+                                }
+                                className="w-full px-4 py-2.5 bg-background rounded-xl border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                                placeholder="100"
+                              />
+                            </div>
+                          </div>
+
+                          <p className="text-[11px] text-muted-foreground mt-2">
+                            Defaults: 300s time limit, 70% passing score, 100 XP
+                            reward.
+                          </p>
 
                           <div className="mt-3 space-y-3">
                             {(lesson.quiz?.questions || []).map((q, qIdx) => (
@@ -1095,45 +1270,72 @@ const CourseManagement = () => {
                 </div>
               )}
 
-              {/* Step 3: Review */}
               {builderStep === 3 && (
                 <div className="space-y-5">
                   <div className="rounded-2xl border border-border p-5 bg-muted/20">
-                    <h4 className="text-lg font-black text-foreground mb-2">
-                      Review
+                    <h4 className="text-lg font-black text-foreground mb-1">
+                      Final Review
                     </h4>
                     <p className="text-sm text-muted-foreground">
-                      When you click “Create Course”, we will:
-                      <br />• create the course in MongoDB
-                      <br />• upload each lesson MP4 to Cloudinary
-                      <br />• make it visible to students (published)
+                      Please confirm your details before creating the course.
                     </p>
 
-                    <div className="mt-4 space-y-2 text-sm">
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">Title</span>
-                        <span className="font-bold text-foreground">
-                          {draftCourse.title}
-                        </span>
+                    <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                      <div className="rounded-xl bg-background border border-border p-3">
+                        <p className="text-muted-foreground">Title</p>
+                        <p className="font-bold text-foreground">
+                          {draftCourse.title || "-"}
+                        </p>
                       </div>
+                      <div className="rounded-xl bg-background border border-border p-3">
+                        <p className="text-muted-foreground">Category</p>
+                        <p className="font-bold text-foreground">
+                          {draftCourse.category || "-"}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-background border border-border p-3">
+                        <p className="text-muted-foreground">Difficulty</p>
+                        <p className="font-bold text-foreground">
+                          {draftCourse.difficulty || "-"}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-background border border-border p-3">
+                        <p className="text-muted-foreground">Duration</p>
+                        <p className="font-bold text-foreground">
+                          {draftCourse.duration || "Self-paced"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 rounded-xl bg-background border border-border p-3 text-sm space-y-1">
                       <div className="flex justify-between">
-                        <span className="text-muted-foreground">Category</span>
+                        <span className="text-muted-foreground">Lessons</span>
                         <span className="font-bold text-foreground">
-                          {draftCourse.category}
+                          {reviewStats.lessons}
                         </span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-muted-foreground">
-                          Difficulty
+                          Lessons with video selected
                         </span>
                         <span className="font-bold text-foreground">
-                          {draftCourse.difficulty}
+                          {reviewStats.lessonsWithVideo}
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-muted-foreground">Lessons</span>
+                        <span className="text-muted-foreground">
+                          Lessons with quiz
+                        </span>
                         <span className="font-bold text-foreground">
-                          {draftCourse.lessons.length}
+                          {reviewStats.lessonsWithQuiz}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">
+                          Total quiz questions
+                        </span>
+                        <span className="font-bold text-foreground">
+                          {reviewStats.totalQuizQuestions}
                         </span>
                       </div>
                     </div>
@@ -1172,7 +1374,6 @@ const CourseManagement = () => {
         )}
       </AnimatePresence>
 
-      {/* ========================= Basic Edit Modal ========================= */}
       <AnimatePresence>
         {showEditModal && selectedCourse && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">

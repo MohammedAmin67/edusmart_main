@@ -16,29 +16,18 @@ import { uploadImage, uploadVideo } from "../middlewares/upload.middleware.js";
 
 const router = express.Router();
 
-// =====================
-// Public routes (student)
-// =====================
+// Public
 router.get("/", getAllCourses);
 
-// Single course view (public with optional auth)
-// - students can view published
-// - course owner (faculty) can also view drafts if logged in (handled in controller)
-router.get("/:id", authOptional, getCourseById);
-
-// =====================
-// Protected routes (faculty + logged-in users)
-// =====================
+// ✅ MUST be before "/:id"
 router.get("/my-courses", auth, getCoursesByInstructor);
 
+// Protected
 router.post("/", auth, createCourse);
 router.put("/:id", auth, updateCourse);
 router.delete("/:id", auth, deleteCourse);
-
-// Student enroll (requires login)
 router.post("/:id/enroll", auth, enrollInCourse);
 
-// Upload thumbnail (image)
 router.post(
   "/:id/thumbnail",
   auth,
@@ -46,12 +35,14 @@ router.post(
   uploadCourseThumbnail,
 );
 
-// Upload lesson video (mp4/video)
 router.post(
   "/:id/lessons/:lessonId/video",
   auth,
   uploadVideo.single("video"),
   uploadLessonVideo,
 );
+
+// Single course (optional auth)
+router.get("/:id", authOptional, getCourseById);
 
 export default router;
